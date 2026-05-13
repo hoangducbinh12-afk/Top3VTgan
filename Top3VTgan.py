@@ -15,7 +15,7 @@ HIEU_CHART = {0: [0,11,22,33,44,55,66,77,88,99], 1: [9,10,21,32,43,54,65,76,87,9
               8: [2,13,24,35,46,57,68,79,80,91], 9: [1,12,23,34,45,56,67,78,89,90]}
 
 st.set_page_config(page_title="BANG 3 VT GAN", layout="wide")
-st.title("📊 BANG 3 VT GAN")
+st.title("📊 BANG 3 VT GAN - BẢN CẬP NHẬT TIẾP NỐI")
 
 if 'db' not in st.session_state:
     st.session_state.db = {"bang_b_points": [], "last_gdb_full": "", "history": [], "max_scores": {"dau": 0, "duoi": 0, "tong": 0, "hieu": 0, "cham": 0}}
@@ -28,6 +28,7 @@ def get_hieu(n):
     return next((h for h, nums in HIEU_CHART.items() if n in nums), 0)
 
 def get_bang_a_flat(gdb_str):
+    """Tạo 120 vị trí cho Bảng A - Bảo vệ dữ liệu nối tiếp"""
     clean_str = "".join([d for d in str(gdb_str) if d.isdigit()])
     if len(clean_str) < 5: return [0]*120
     digits = [int(d) for d in clean_str[-5:]]
@@ -44,7 +45,7 @@ def get_bang_a_flat(gdb_str):
     return res[:120]
 
 def update_logic(gdb_full):
-    """Hàm lõi cập nhật điểm tịnh tiến - FIX TOP 3"""
+    """Hàm lõi xử lý dữ liệu tiếp nối - FIX LỖI ẢNH THỨ 2"""
     gdb_clean = "".join([d for d in str(gdb_full) if d.isdigit()])
     if len(gdb_clean) < 5: return
     gdb_clean = gdb_clean[-6:] 
@@ -56,6 +57,7 @@ def update_logic(gdb_full):
     target = {"dau": int(gdb_clean[-2]), "duoi": int(gdb_clean[-1]), "tong": (int(gdb_clean[-2]) + int(gdb_clean[-1])) % 10, "hieu": get_hieu(last_2), "cham": [int(gdb_clean[-2]), int(gdb_clean[-1])]}
     rank_val, status_val = "N/A", "N/A"
 
+    # 1. Tính toán dựa trên trạng thái cũ trước khi nạp số mới
     if st.session_state.db.get("last_gdb_full"):
         old_gdb = st.session_state.db["last_gdb_full"]
         all_a_old = get_bang_a_flat(old_gdb)
@@ -63,7 +65,7 @@ def update_logic(gdb_full):
         
         if len(all_a_old) == 120:
             cols = ["dau", "duoi", "tong", "hieu", "cham"]
-            # LỌC TOP 3
+            # LỌC TOP 3 TỪ KỲ TRƯỚC
             top3_nums = {c: [] for c in cols}
             for c in cols:
                 sorted_vtri = sorted(range(120), key=lambda k: pts_b[k][c], reverse=True)[:3]
@@ -90,43 +92,53 @@ def update_logic(gdb_full):
                 rank_val = int(find_idx[0]) + 1
                 status_val = "A" if rank_val <= 79 else "T"
 
+            # 2. Cập nhật điểm Bảng B tịnh tiến
             for i in range(120):
                 val = all_a_old[i]; p = pts_b[i]
                 for key in ["dau", "duoi", "tong", "hieu"]:
                     p[key] = 0 if val == target[key] else p[key] + 1
                 p["cham"] = 0 if val in target["cham"] else p["cham"] + 1
 
+    # Lưu lại lịch sử và mốc kỳ hiện tại
     st.session_state.db["last_gdb_full"] = gdb_clean
     st.session_state.db["history"].insert(0, {"Số về": f"{last_2:02d}", "Vị trí": rank_val, "Trạng thái": status_val, "GĐB Full": gdb_clean})
 
-# --- GIAO DIỆN ---
+# --- SIDEBAR ---
 with st.sidebar:
     st.header("⚙️ ĐIỀU KHIỂN")
     uploaded_json = st.file_uploader("📂 Load file .Json", type=["json"])
-    if uploaded_json: st.session_state.db = json.load(uploaded_json)
+    if uploaded_json: st.session_state.db = json.load(uploaded_json); st.success("Nạp thành công!")
     manual_gdb = st.text_input("✍️ Nhập tay GĐB:")
     if st.button("➕ Thêm thủ công"): update_logic(manual_gdb); st.rerun()
     st.divider()
-    uploaded_file = st.file_uploader("📸 Load ảnh", type=["png", "jpg", "jpeg"])
-    if st.button("🔍 QUÉT ẢNH"):
+    uploaded_file = st.file_uploader("📸 Load ảnh tiếp theo", type=["png", "jpg", "jpeg"])
+    if st.button("🔍 QUÉT ẢNH NỐI TIẾP"):
         if uploaded_file:
-            with st.spinner("Đang quét..."):
+            with st.spinner("Đang quét dữ liệu nối tiếp..."):
                 img = ImageEnhance.Contrast(Image.open(uploaded_file).convert('RGB')).enhance(2.5)
                 results = load_ocr().readtext(np.array(img))
-                found = [{"val": "".join([d for d in t if d.isdigit()])[-6:], "x": (b[0][0]+b[2][0])/2, "y": (b[0][1]+b[2][1])/2} for (b, t, p) in results if len("".join([d for d in t if d.isdigit()])) >= 5]
+                found = []
+                for (bbox, text, prob) in results:
+                    clean = "".join([d for d in text if d.isdigit()])
+                    if 5 <= len(clean) <= 6:
+                        found.append({"val": clean, "x": (bbox[0][0]+bbox[2][0])/2, "y": (bbox[0][1]+bbox[2][1])/2})
+                # Sắp xếp theo dòng trước, cột sau
                 found.sort(key=lambda k: (k['y'] // 45, k['x']))
                 for item in found: update_logic(item['val'])
+                st.success(f"Đã nạp thêm {len(found)} kỳ!")
                 st.rerun()
-    if st.button("❌ RESET"): st.session_state.db = {"bang_b_points": [], "last_gdb_full": "", "history": [], "max_scores": {"dau": 0, "duoi": 0, "tong": 0, "hieu": 0, "cham": 0}}; st.rerun()
-    st.sidebar.download_button("💾 Lưu file .Json", json.dumps(st.session_state.db), "bang_tinh_tien.json")
+    if st.button("❌ RESET DỮ LIỆU"): st.session_state.db = {"bang_b_points": [], "last_gdb_full": "", "history": [], "max_scores": {"dau": 0, "duoi": 0, "tong": 0, "hieu": 0, "cham": 0}}; st.rerun()
+    st.sidebar.download_button("💾 Lưu .Json hiện tại", json.dumps(st.session_state.db), "bang_tinh_tien_update.json")
 
+# --- HIỂN THỊ CHÍNH (ĐẢM BẢO HIỆN ĐỦ 5 TABS) ---
 if st.session_state.db.get("last_gdb_full"):
     gdb_now = st.session_state.db["last_gdb_full"]
     st.subheader(f"🛡️ Kỳ hiện tại: {gdb_now}")
+    
     all_a_now = get_bang_a_flat(gdb_now)
     pts_b = st.session_state.db["bang_b_points"]
-
-    # TÍNH BẢNG C (LỌC TOP 3)
+    
+    # Tính Bảng C và D để hiển thị
     cols = ["dau", "duoi", "tong", "hieu", "cham"]
     top3_nums = {c: [] for c in cols}
     for c in cols:
@@ -142,7 +154,6 @@ if st.session_state.db.get("last_gdb_full"):
         list_c.append(row)
     df_c = pd.DataFrame(list_c)
 
-    # TÍNH DÀN D (THẤP LÊN CAO)
     dan_d = []
     for i in range(100):
         x, y = i // 10, i % 10
@@ -152,24 +163,16 @@ if st.session_state.db.get("last_gdb_full"):
     df_dan = pd.DataFrame(dan_d).sort_values("DIEM", ascending=True)
 
     c1, c2 = st.columns(2)
-    with c1: st.text_area("Dàn 1 (49 số):", " ".join(df_dan.head(49)["SO"].tolist()), height=100)
-    with c2: st.text_area("Dàn 2 (64 số):", " ".join(df_dan.head(64)["SO"].tolist()), height=100)
+    with c1: st.text_area("Dàn 1 (Thấp lên cao):", " ".join(df_dan.head(49)["SO"].tolist()), height=100)
+    with c2: st.text_area("Dàn 2 (Thấp lên cao):", " ".join(df_dan.head(64)["SO"].tolist()), height=100)
 
     tabs = st.tabs(["🕒 Lịch sử", "🎲 Bảng B (Thống kê)", "🗂️ Bảng C (Top 3)", "🎲 Bảng D", "📊 Bảng A"])
+    with tabs[0]: st.dataframe(st.session_state.db["history"], use_container_width=True, hide_index=True)
     with tabs[1]:
         st.subheader("📊 Thống kê Top 3")
-        stats_data = []
-        for i, label in enumerate(["Cao nhat", "Cao nhi", "Cao 3"]):
-            row_stat = {"TRANG THAI": label}
-            for c in cols:
-                sv = sorted(range(120), key=lambda k: pts_b[k][c], reverse=True)
-                v = sv[i]
-                row_stat[c.upper()] = f"{pts_b[v][c]} (VT:{v+1}, Số:{all_a_now[v]})"
-            stats_data.append(row_stat)
-        st.table(pd.DataFrame(stats_data))
+        st.table(pd.DataFrame([{"TRANG THAI": l, **{c.upper(): f"{pts_b[sorted(range(120), key=lambda k: pts_b[k][c], reverse=True)[i]][c]} (VT:{sorted(range(120), key=lambda k: pts_b[k][c], reverse=True)[i]+1}, Số:{all_a_now[sorted(range(120), key=lambda k: pts_b[k][c], reverse=True)[i]]})" for c in cols}} for i, l in enumerate(["Cao nhat", "Cao nhi", "Cao 3"])]))
         st.divider()
         st.dataframe(pd.DataFrame([{"VT": i+1, "Số": all_a_now[i], "Đầu": pts_b[i]["dau"], "Đuôi": pts_b[i]["duoi"], "Tổng": pts_b[i]["tong"], "Hiệu": pts_b[i]["hieu"], "Chạm": pts_b[i]["cham"]} for i in range(120)]), use_container_width=True, hide_index=True)
-    with tabs[0]: st.dataframe(st.session_state.db["history"], use_container_width=True, hide_index=True)
     with tabs[2]: st.table(df_c)
     with tabs[3]: st.dataframe(df_dan.set_index("SO").T, use_container_width=True)
     with tabs[4]:
